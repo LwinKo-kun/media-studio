@@ -1,0 +1,21 @@
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Runtime app data
+downloads/
+.tmp/
+settings.json
+
+# Environment & secrets
+.env
+cookies.txt
+
+# Editor & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

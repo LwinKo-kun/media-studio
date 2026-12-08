@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Media Studio</title>
+  <script>
+    if (localStorage.getItem("ms-theme") === "light") document.documentElement.classList.remove("dark");
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
+  <style type="text/tailwindcss">
+    @custom-variant dark (&:where(.dark, .dark *));
+  </style>
+  <style>
+    .telemetry-grid {
+      height: 112px;
+      width: 100%;
+      overflow: hidden;
+      background-image:
+        linear-gradient(to right, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+  </style>
+</head>
+<body class="bg-[#f4f4f0] text-zinc-900 dark:bg-[#0a0c10] dark:text-zinc-100 min-h-screen antialiased">
+  <div class="max-w-6xl mx-auto px-4 sm:px-6 py-5 pb-12">
+
+    <!-- Header -->
+    <header class="flex items-center justify-between gap-3 pb-4 mb-5 border-b border-zinc-200 dark:border-zinc-800">
+      <div>
+        <h1 class="text-lg font-bold tracking-tight flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-[2px] bg-indigo-500 ring-4 ring-indigo-500/15"></span>
+          Media Studio
+        </h1>
+        <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">Analyzer, queue &amp; live network telemetry</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141b] text-xs font-medium text-zinc-500 dark:text-zinc-400">
+          <span id="ws-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+          <span id="ws-text">Connecting</span>
+        </span>
+        <button id="qr-open-btn" class="hidden px-3 py-1.5 text-xs font-semibold rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#161a23] hover:border-indigo-500 cursor-pointer">
+          Phone QR
+        </button>
+        <button id="theme-btn" class="px-3 py-1.5 text-xs font-semibold rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#161a23] hover:border-indigo-500 cursor-pointer">
+          Light
+        </button>
+      </div>
+    </header>
+
+    <!-- Telemetry Deck -->
+    <section class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141b] p-3.5 mb-5">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-2.5">
+        <div class="flex flex-wrap items-center gap-5 text-xs text-zinc-500 dark:text-zinc-400">
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
+            Download <strong id="dl-speed-val" class="font-mono tabular-nums text-sm text-zinc-900 dark:text-zinc-100">0 B/s</strong>
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-cyan-500"></span>
+            Network <strong id="net-speed-val" class="font-mono tabular-nums text-sm text-cyan-600 dark:text-cyan-400">0 B/s</strong>
+          </span>
+        </div>
+        <div id="parallel-box" class="hidden items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          <span>Parallel</span>
+          <div id="parallel-btns" class="inline-flex gap-0.5 p-0.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-[#0a0c10]"></div>
+        </div>
+      </div>
+      <div class="telemetry-grid relative rounded-md border border-zinc-200 dark:border-zinc-800 bg-[#f8f8f5] dark:bg-[#090b0f]">
+        <canvas id="speed-canvas" class="block w-full h-full"></canvas>
+      </div>
+    </section>
+
+    <!-- Main Workspace -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+      <!-- Left Column -->
+      <div class="lg:col-span-5 space-y-5 min-w-0">
+        <section class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141b] p-4">
+          <form id="analyze-form" class="space-y-3">
+            <label for="url-input" class="block text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Media URL</label>
+            <div class="flex gap-2">
+              <input id="url-input" type="url" required placeholder="Paste YouTube video link"
+                class="flex-1 min-w-0 h-10 px-3 text-base sm:text-sm rounded-md border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-[#0a0c10] focus:outline-none focus:border-indigo-500" />
+              <button type="button" id="paste-btn"
+                class="h-10 px-3 text-xs font-semibold rounded-md border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-[#161a23] hover:border-indigo-500 cursor-pointer">
+                Paste
+              </button>
+            </div>
+            <div class="flex gap-2">
+              <select id="browser-select"
+                class="flex-1 h-10 px-3 text-base sm:text-sm rounded-md border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-[#0a0c10] focus:outline-none focus:border-indigo-500">
+                <option value="">No Cookies (Public)</option>
+                <option value="firefox">Firefox Cookies</option>
+                <option value="chrome">Chrome Cookies</option>
+                <option value="brave">Brave Cookies</option>
+                <option value="edge">Edge Cookies</option>
+              </select>
+              <button type="submit" id="analyze-btn"
+                class="h-10 px-4 text-sm font-semibold text-white rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 cursor-pointer shrink-0">
+                Analyze
+              </button>
+            </div>
+            <label class="flex items-center justify-between pt-3 border-t border-zinc-200 dark:border-zinc-800 text-xs text-zinc-500 dark:text-zinc-400 cursor-pointer">
+              <span>Auto-save my downloads to this device</span>
+              <input id="auto-save-toggle" type="checkbox" class="w-4 h-4 accent-indigo-600 cursor-pointer" />
+            </label>
+          </form>
+          <div id="error-box" class="hidden mt-3 px-3 py-2 rounded-md border-l-2 border-red-500 bg-red-500/10 text-red-600 dark:text-red-400 text-xs break-words"></div>
+        </section>
+
+        <!-- Preview -->
+        <section id="preview-card" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141b] p-4">
+          <div class="flex flex-col sm:flex-row gap-3.5 items-start sm:items-center">
+            <div id="thumb-wrap" class="relative w-full sm:w-36 aspect-video rounded-md overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-900 shrink-0">
+              <img id="prev-thumb" alt="Thumbnail" class="w-full h-full object-cover" />
+              <span id="thumb-play" class="hidden absolute inset-0 bg-black/35 flex items-center justify-center text-white text-2xl transition hover:bg-black/50">&#9654;</span>
+              <span id="prev-duration" class="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/85 text-white font-mono text-[10px] font-semibold"></span>
+            </div>
+            <div class="min-w-0 flex-1">
+              <span id="prev-platform" class="inline-block px-1.5 py-0.5 mb-1 rounded font-mono text-[10px] font-bold uppercase bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"></span>
+              <h2 id="prev-title" class="text-sm font-semibold leading-snug line-clamp-2"></h2>
+              <p id="prev-uploader" class="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5"></p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Queue -->
+        <section id="queue-card" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141b] p-4">
+          <h3 class="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-3">Download Queue</h3>
+          <div id="queue-list" class="space-y-2"></div>
+        </section>
+
+        <!-- Host-only Connected Devices -->
+        <section id="devices-card" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141b] p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Connected Devices</h3>
+            <span id="device-count" class="text-xs font-mono text-indigo-600 dark:text-indigo-400">0 online</span>
+          </div>
+          <div id="devices-list" class="rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#0a0c10] divide-y divide-zinc-200 dark:divide-zinc-800"></div>
+        </section>
+      </div>
+
+      <!-- Right Column -->
+      <div class="lg:col-span-7 space-y-5 min-w-0">
+        <!-- Format Selector -->
+        <section id="formats-card" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141b] p-4">
+          <div class="flex gap-1 border-b border-zinc-200 dark:border-zinc-800 -mt-1 mb-3.5">
+            <button type="button" data-tab="video" id="tab-btn-video" class="tab-btn flex-1 pb-2.5 text-xs sm:text-sm font-semibold border-b-2 cursor-pointer">Video</button>
+            <button type="button" data-tab="audio" id="tab-btn-audio" class="tab-btn flex-1 pb-2.5 text-xs sm:text-sm font-semibold border-b-2 cursor-pointer">Audio</button>
+            <button type="button" data-tab="subtitle" id="tab-btn-subtitle" class="tab-btn flex-1 pb-2.5 text-xs sm:text-sm font-semibold border-b-2 cursor-pointer">Subtitles</button>
+          </div>
+
+          <div id="tab-video" class="max-h-96 overflow-y-auto rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#0a0c10] divide-y divide-zinc-200 dark:divide-zinc-800"></div>
+          <div id="tab-audio" class="hidden max-h-96 overflow-y-auto rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#0a0c10] divide-y divide-zinc-200 dark:divide-zinc-800"></div>
+          <div id="tab-subtitle" class="hidden">
+            <div class="flex gap-2 mb-3">
+              <input id="sub-search" type="text" placeholder="Filter language (e.g. English, Myanmar)..."
+                class="flex-1 h-9 px-3 text-base sm:text-sm rounded-md border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-[#0a0c10] focus:outline-none focus:border-indigo-500" />
+              <select id="sub-format"
+                class="w-24 h-9 px-2.5 text-sm rounded-md border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-[#0a0c10]">
+                <option value="srt">.SRT</option>
+                <option value="vtt">.VTT</option>
+              </select>
+            </div>
+            <div id="sub-list" class="max-h-80 overflow-y-auto rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#0a0c10] divide-y divide-zinc-200 dark:divide-zinc-800"></div>
+          </div>
+        </section>
+
+        <!-- Saved Files -->
+        <section class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141b] p-4">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Saved Downloads</h3>
+            <span id="disk-badge" class="text-[11px] font-mono tabular-nums px-2 py-0.5 rounded border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#0a0c10] text-zinc-500 dark:text-zinc-400"></span>
+          </div>
+          <div id="files-list" class="divide-y divide-zinc-200 dark:divide-zinc-800"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Phone QR Modal -->
+  <div id="qr-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <!-- Media Preview Modal -->
+  <div id="preview-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-2xl rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#11141b] overflow-hidden">
+      <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
+        <h3 id="preview-modal-title" class="text-sm font-semibold truncate"></h3>
+        <button id="preview-close-btn" class="text-zinc-400 hover:text-zinc-200 text-xl leading-none cursor-pointer">&times;</button>
+      </div>
+      <div id="preview-body" class="p-3 bg-black/95 flex items-center justify-center min-h-[160px]"></div>
+    </div>
+  </div>
+    <div class="w-full max-w-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#11141b] p-5 text-center space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold">Connect Phone on Wi-Fi</h3>
+        <button id="qr-close-btn" class="text-zinc-400 hover:text-zinc-200 text-xl leading-none cursor-pointer">&times;</button>
+      </div>
+      <div id="qr-container" class="inline-block p-3 bg-white rounded-md mx-auto"></div>
+      <p id="qr-url-text" class="text-xs font-mono text-indigo-600 dark:text-indigo-400 break-all"></p>
+      <button id="qr-copy-btn" class="w-full py-2 text-xs font-semibold text-white rounded-md bg-indigo-600 hover:bg-indigo-500 cursor-pointer">
+        Copy LAN URL
+      </button>
+    </div>
+  </div>
+
+  <script defer src="/app.js"></script>
+</body>
+</html>
