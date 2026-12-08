@@ -82,7 +82,7 @@
           <form id="analyze-form" class="space-y-3">
             <label for="url-input" class="block text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Media URL</label>
             <div class="flex gap-2">
-              <input id="url-input" type="url" required placeholder="Paste YouTube video link"
+              <input id="url-input" type="url" required placeholder="Paste YouTube video link..."
                 class="flex-1 min-w-0 h-10 px-3 text-base sm:text-sm rounded-md border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-[#0a0c10] focus:outline-none focus:border-indigo-500" />
               <button type="button" id="paste-btn"
                 class="h-10 px-3 text-xs font-semibold rounded-md border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-[#161a23] hover:border-indigo-500 cursor-pointer">
@@ -111,7 +111,7 @@
           <div id="error-box" class="hidden mt-3 px-3 py-2 rounded-md border-l-2 border-red-500 bg-red-500/10 text-red-600 dark:text-red-400 text-xs break-words"></div>
         </section>
 
-        <!-- Preview -->
+        <!-- Preview Card -->
         <section id="preview-card" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141b] p-4">
           <div class="flex flex-col sm:flex-row gap-3.5 items-start sm:items-center">
             <div id="thumb-wrap" class="relative w-full sm:w-36 aspect-video rounded-md overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-900 shrink-0">
@@ -129,7 +129,12 @@
 
         <!-- Queue -->
         <section id="queue-card" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141b] p-4">
-          <h3 class="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-3">Download Queue</h3>
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Download Queue</h3>
+            <button id="cancel-all-btn" class="hidden px-2 py-0.5 text-[11px] font-semibold rounded border border-red-500/40 text-red-500 hover:bg-red-500/10 cursor-pointer">
+              Cancel All
+            </button>
+          </div>
           <div id="queue-list" class="space-y-2"></div>
         </section>
 
@@ -145,7 +150,7 @@
 
       <!-- Right Column -->
       <div class="lg:col-span-7 space-y-5 min-w-0">
-        <!-- Format Selector -->
+        <!-- Single Video Formats -->
         <section id="formats-card" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141b] p-4">
           <div class="flex gap-1 border-b border-zinc-200 dark:border-zinc-800 -mt-1 mb-3.5">
             <button type="button" data-tab="video" id="tab-btn-video" class="tab-btn flex-1 pb-2.5 text-xs sm:text-sm font-semibold border-b-2 cursor-pointer">Video</button>
@@ -169,6 +174,35 @@
           </div>
         </section>
 
+        <!-- Playlist Selector (Serial Queue) -->
+        <section id="playlist-card" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141b] p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-zinc-200 dark:border-zinc-800">
+            <label class="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+              <input id="pl-toggle-all" type="checkbox" checked class="w-4 h-4 accent-indigo-600 cursor-pointer" />
+              <span id="pl-count">0 selected</span>
+            </label>
+            <div class="flex items-center gap-2">
+              <select id="pl-quality"
+                class="h-8 px-2.5 text-xs rounded-md border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-[#0a0c10]">
+                <option value="video:0">Best Video (MP4)</option>
+                <option value="video:1080" selected>1080p Video (MP4)</option>
+                <option value="video:720">720p Video (MP4)</option>
+                <option value="video:480">480p Video (MP4)</option>
+                <option value="video:360">360p Video (MP4)</option>
+                <option value="audio:0">Original Audio</option>
+                <option value="audio:320">MP3 (320 kbps)</option>
+                <option value="audio:192">MP3 (192 kbps)</option>
+                <option value="audio:128">MP3 (128 kbps)</option>
+              </select>
+              <button id="pl-download-btn"
+                class="h-8 px-3 text-xs font-semibold text-white rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 cursor-pointer">
+                Download Serial
+              </button>
+            </div>
+          </div>
+          <div id="pl-list" class="max-h-96 overflow-y-auto rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-[#0a0c10] divide-y divide-zinc-200 dark:divide-zinc-800"></div>
+        </section>
+
         <!-- Saved Files -->
         <section class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#11141b] p-4">
           <div class="flex items-center justify-between gap-2 mb-3">
@@ -183,26 +217,27 @@
 
   <!-- Phone QR Modal -->
   <div id="qr-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <!-- Media Preview Modal -->
+    <div class="w-full max-w-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#11141b] p-5 text-center space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold">Connect Phone on Wi-Fi</h3>
+        <button id="qr-close-btn" type="button" class="text-zinc-400 hover:text-zinc-200 text-xl leading-none cursor-pointer">&times;</button>
+      </div>
+      <div id="qr-container" class="inline-block p-3 bg-white rounded-md mx-auto"></div>
+      <p id="qr-url-text" class="text-xs font-mono text-indigo-600 dark:text-indigo-400 break-all"></p>
+      <button id="qr-copy-btn" type="button" class="w-full py-2 text-xs font-semibold text-white rounded-md bg-indigo-600 hover:bg-indigo-500 cursor-pointer">
+        Copy LAN URL
+      </button>
+    </div>
+  </div>
+
+  <!-- Media Preview Modal -->
   <div id="preview-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="w-full max-w-2xl rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#11141b] overflow-hidden">
       <div class="flex items-center justify-between gap-3 px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
         <h3 id="preview-modal-title" class="text-sm font-semibold truncate"></h3>
-        <button id="preview-close-btn" class="text-zinc-400 hover:text-zinc-200 text-xl leading-none cursor-pointer">&times;</button>
+        <button id="preview-close-btn" type="button" class="px-2 py-0.5 text-zinc-400 hover:text-zinc-100 text-xl leading-none cursor-pointer">&times;</button>
       </div>
-      <div id="preview-body" class="p-3 bg-black/95 flex items-center justify-center min-h-[160px]"></div>
-    </div>
-  </div>
-    <div class="w-full max-w-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#11141b] p-5 text-center space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="text-sm font-bold">Connect Phone on Wi-Fi</h3>
-        <button id="qr-close-btn" class="text-zinc-400 hover:text-zinc-200 text-xl leading-none cursor-pointer">&times;</button>
-      </div>
-      <div id="qr-container" class="inline-block p-3 bg-white rounded-md mx-auto"></div>
-      <p id="qr-url-text" class="text-xs font-mono text-indigo-600 dark:text-indigo-400 break-all"></p>
-      <button id="qr-copy-btn" class="w-full py-2 text-xs font-semibold text-white rounded-md bg-indigo-600 hover:bg-indigo-500 cursor-pointer">
-        Copy LAN URL
-      </button>
+      <div id="preview-body" class="p-3 bg-black flex items-center justify-center min-h-[180px]"></div>
     </div>
   </div>
 

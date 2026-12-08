@@ -78,7 +78,7 @@ function connectSocket(onMessage, onStatus) {
   })();
 }
 
-// --- 2. On-Demand 60fps Speed Graph (0% CPU When Idle) ---
+// --- 2. On-Demand 60fps Speed Graph ---
 
 class SpeedGraph {
   constructor(canvas, points = 60) {
@@ -188,23 +188,60 @@ class SpeedGraph {
   }
 }
 
-// --- 3. Media Preview Modal ---
+// --- 3. Media Preview Modal (Proper Media Teardown) ---
+
+function closePreview() {
+  const modal = $("preview-modal");
+  const body = $("preview-body");
+  if (!modal || !body) return;
+
+  // Explicitly stop & unload video/audio/iframe so Chromium never keeps playing audio
+  body.querySelectorAll("video, audio").forEach((el) => {
+    try {
+      el.pause();
+      el.removeAttribute("src");
+      el.load();
+    } catch {}
+  });
+  body.querySelectorAll("iframe").forEach((el) => {
+    el.src = "about:blank";
+  });
+
+  body.innerHTML = "";
+  modal.classList.add("hidden");
+}
 
 async function openPreview({ title, url, kind }) {
   const modal = $("preview-modal");
   const body = $("preview-body");
   if (!modal || !body) return;
 
+  closePreview();
   $("preview-modal-title").textContent = title || "Preview";
-  body.innerHTML = "";
   modal.classList.remove("hidden");
 
   if (kind === "embed") {
-    body.innerHTML = `<iframe src="${esc(url)}" class="w-full aspect-video rounded" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+    const iframe = document.createElement("iframe");
+    iframe.src = url;
+    iframe.className = "w-full aspect-video rounded";
+    iframe.allow = "autoplay; fullscreen";
+    iframe.allowFullscreen = true;
+    body.appendChild(iframe);
   } else if (kind === "video") {
-    body.innerHTML = `<video src="${esc(url)}" controls autoplay playsinline class="w-full max-h-[70vh] rounded"></video>`;
+    const video = document.createElement("video");
+    video.src = url;
+    video.controls = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    video.className = "w-full max-h-[70vh] rounded bg-black";
+    body.appendChild(video);
   } else if (kind === "audio") {
-    body.innerHTML = `<audio src="${esc(url)}" controls autoplay class="w-full my-6"></audio>`;
+    const audio = document.createElement("audio");
+    audio.src = url;
+    audio.controls = true;
+    audio.autoplay = true;
+    audio.className = "w-full my-6";
+    body.appendChild(audio);
   } else if (kind === "text") {
     const pre = document.createElement("pre");
     pre.className = "w-full max-h-[65vh] overflow-auto text-xs font-mono text-zinc-200 whitespace-pre-wrap p-2";
@@ -218,13 +255,6 @@ async function openPreview({ title, url, kind }) {
       pre.textContent = "Could not load subtitle file.";
     }
   }
-}
-
-function closePreview() {
-  const modal = $("preview-modal");
-  if (!modal) return;
-  modal.classList.add("hidden");
-  $("preview-body").innerHTML = "";
 }
 
 // --- 4. UI Renderers ---
@@ -274,10 +304,15 @@ function renderTasks(tasks) {
   if (!tasks.length) {
     state.taskSig = "";
     $("queue-list").innerHTML = "";
+    $("cancel-all-btn")?.classList.add("hidden");
     return;
   }
 
-  // Only auto-save tasks initiated by this browser tab
+  const activeCount = tasks.filter((t) =>
+    ["queued", "starting", "downloading", "processing"].includes(t.status)
+  ).length;
+  $("cancel-all-btn")?.classList.toggle("hidden", activeCount < 2);
+
   const autoSave = $("auto-save-toggle").checked;
   for (const t of tasks) {
     if (t.status === "completed" && t.result && state.myTaskIds.has(t.id) && !state.autoSavedIds.has(t.id)) {
@@ -293,7 +328,6 @@ function renderTasks(tasks) {
     }
   }
 
-  // Patch existing DOM nodes in place when task IDs & statuses match (keeps Cancel clickable)
   const sig = tasks.map((t) => `${t.id}:${t.status}`).join("|");
   if (sig === state.taskSig) {
     for (const t of tasks) {
@@ -355,12 +389,12 @@ function renderFiles(files, disk) {
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
               ${kind
-                ? `<button data-preview-url="${esc(f.download_url)}?inline=1" data-preview-kind="${kind}" data-preview-title="${esc(f.filename)}"
+                ? `<button type="button" data-preview-url="${esc(f.download_url)}?inline=1" data-preview-kind="${kind}" data-preview-title="${esc(f.filename)}"
                     class="px-2.5 py-1 text-xs font-semibold rounded border border-zinc-300 dark:border-zinc-700 hover:border-indigo-500 cursor-pointer">
                     Preview
                   </button>`
                 : ""}
-              <button data-delete-file="${encodeURIComponent(f.filename)}"
+              <button type="button" data-delete-file="${encodeURIComponent(f.filename)}"
                 class="px-2.5 py-1 text-xs font-semibold rounded border border-zinc-300 dark:border-zinc-700 text-red-500 hover:bg-red-500/10 cursor-pointer">
                 Delete
               </button>
@@ -406,6 +440,28 @@ function renderSubtitles(query = "") {
     : `<p class="text-xs text-zinc-500 text-center py-6">No matching subtitles.</p>`;
 }
 
+function updatePlaylistCount() {
+  const checked = $("pl-list").querySelectorAll("input[type=checkbox]:checked").length;
+  const total = state.analysis?.entries?.length || 0;
+  $("pl-count").textContent = `${checked} / ${total} selected`;
+  $("pl-toggle-all").checked = checked > 0 && checked === total;
+  $("pl-download-btn").disabled = checked === 0;
+}
+
+function renderPlaylist(entries) {
+  $("pl-list").innerHTML = entries.map((item, i) => `
+    <label class="flex items-center justify-between gap-3 px-3 py-2 hover:bg-zinc-100 dark:hover:bg-[#161a23] cursor-pointer">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <input type="checkbox" data-pl-idx="${i}" checked class="w-4 h-4 accent-indigo-600 shrink-0 cursor-pointer" />
+        <span class="text-xs font-mono text-zinc-500 shrink-0">${String(item.index).padStart(2, "0")}</span>
+        <span class="text-xs sm:text-sm font-medium truncate">${esc(item.title)}</span>
+      </div>
+      <span class="text-[11px] font-mono text-zinc-500 shrink-0">${esc(item.duration)}</span>
+    </label>
+  `).join("");
+  updatePlaylistCount();
+}
+
 // --- 5. Event Wiring & Bootstrap ---
 
 const graph = new SpeedGraph($("speed-canvas"));
@@ -427,8 +483,8 @@ $("thumb-wrap").addEventListener("click", () => {
   }
 });
 
-$("preview-close-btn")?.addEventListener("click", closePreview);
-$("preview-modal")?.addEventListener("click", (e) => {
+$("preview-close-btn").addEventListener("click", closePreview);
+$("preview-modal").addEventListener("click", (e) => {
   if (e.target === $("preview-modal")) closePreview();
 });
 
@@ -441,6 +497,14 @@ $("parallel-btns").addEventListener("click", async (e) => {
   if (!btn) return;
   try {
     await api("/api/settings", { method: "PATCH", body: JSON.stringify({ max_parallel: Number(btn.dataset.limit) }) });
+  } catch (err) {
+    showError(err.message);
+  }
+});
+
+$("cancel-all-btn").addEventListener("click", async () => {
+  try {
+    await api("/api/downloads/cancel-all", { method: "POST" });
   } catch (err) {
     showError(err.message);
   }
@@ -483,6 +547,42 @@ $("files-list").addEventListener("click", async (e) => {
   }
 });
 
+$("pl-list").addEventListener("change", updatePlaylistCount);
+$("pl-toggle-all").addEventListener("change", (e) => {
+  $("pl-list").querySelectorAll("input[type=checkbox]").forEach((cb) => {
+    cb.checked = e.target.checked;
+  });
+  updatePlaylistCount();
+});
+
+$("pl-download-btn").addEventListener("click", async () => {
+  const entries = [...$("pl-list").querySelectorAll("input[type=checkbox]:checked")]
+    .map((cb) => state.analysis.entries[Number(cb.dataset.plIdx)])
+    .filter(Boolean);
+  if (!entries.length) return;
+
+  const [mode, val] = $("pl-quality").value.split(":");
+  const payload = {
+    entries: entries.map(({ url, title, index }) => ({ url, title, index })),
+    mode,
+    max_height: mode === "video" ? Number(val) : null,
+    audio_bitrate: mode === "audio" ? val : "192",
+    browser: $("browser-select").value || null,
+  };
+
+  $("pl-download-btn").disabled = true;
+  try {
+    const tasks = await api("/api/downloads/playlist", { method: "POST", body: JSON.stringify(payload) });
+    tasks.forEach((t) => {
+      if (t?.id) state.myTaskIds.add(t.id);
+    });
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    updatePlaylistCount();
+  }
+});
+
 $("formats-card").addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-dl-type]");
   if (!btn || !state.analysis) return;
@@ -494,13 +594,39 @@ $("formats-card").addEventListener("click", async (e) => {
 
   if (type === "video") {
     const v = state.analysis.videos[idx];
-    if (v) payload = { ...base, mode: "video", format_id: v.format_id, has_audio: v.has_audio, label: `${v.label} • ${state.analysis.title}` };
+    if (v) {
+      payload = {
+        ...base,
+        mode: "video",
+        format_id: v.format_id,
+        has_audio: v.has_audio,
+        max_height: v.height || null,
+        label: `${v.label} • ${state.analysis.title}`,
+      };
+    }
   } else if (type === "audio") {
     const a = state.analysis.audios[idx];
-    if (a) payload = { ...base, mode: "audio", format_id: a.format_id, audio_bitrate: a.audio_bitrate, label: `${a.label} • ${state.analysis.title}` };
+    if (a) {
+      payload = {
+        ...base,
+        mode: "audio",
+        format_id: a.format_id,
+        audio_bitrate: a.audio_bitrate,
+        label: `${a.label} • ${state.analysis.title}`,
+      };
+    }
   } else if (type === "subtitle") {
     const s = state.filteredSubs[idx];
-    if (s) payload = { ...base, mode: "subtitle", sub_lang: s.lang, sub_auto: s.auto, sub_format: $("sub-format").value, label: `${s.name} Sub • ${state.analysis.title}` };
+    if (s) {
+      payload = {
+        ...base,
+        mode: "subtitle",
+        sub_lang: s.lang,
+        sub_auto: s.auto,
+        sub_format: $("sub-format").value,
+        label: `${s.name} Sub • ${state.analysis.title}`,
+      };
+    }
   }
 
   if (payload) {
@@ -552,9 +678,17 @@ $("analyze-form").addEventListener("submit", async (e) => {
     else $("prev-thumb").removeAttribute("src");
 
     const playable = Boolean(data.preview);
-    $("thumb-play")?.classList.toggle("hidden", !playable);
+    $("thumb-play").classList.toggle("hidden", !playable);
     $("thumb-wrap").classList.toggle("cursor-pointer", playable);
     $("preview-card").classList.remove("hidden");
+
+    if (data.is_playlist) {
+      $("formats-card").classList.add("hidden");
+      $("playlist-card").classList.remove("hidden");
+      renderPlaylist(data.entries || []);
+      return;
+    }
+    $("playlist-card").classList.add("hidden");
 
     $("tab-btn-video").textContent = `Video (${data.videos.length})`;
     $("tab-btn-audio").textContent = `Audio (${data.audios.length})`;

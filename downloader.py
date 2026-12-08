@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import time
 from typing import Awaitable, Callable
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlparse
 import uuid
 import psutil
 import yt_dlp
@@ -38,7 +38,7 @@ def resolve_safe_path(filename: str) -> Path | None:
     return target if (target.parent == DOWNLOAD_DIR and target.is_file()) else None
 
 
-def list_files(limit: int = 30) -> list[dict]:
+def list_files(limit: int = 50) -> list[dict]:
     files = sorted(
         (f for f in DOWNLOAD_DIR.iterdir() if f.is_file() and not f.name.endswith((".part", ".ytdl"))),
         key=lambda p: p.stat().st_mtime,
@@ -82,7 +82,15 @@ def _save_limit(limit: int) -> int:
     return val
 
 
-# --- URL Analyzer ---
+# --- URL & Playlist Analyzer ---
+
+def _is_playlist_url(url: str) -> bool:
+    parsed = urlparse(url)
+    if "/playlist" in parsed.path or "/sets/" in parsed.path:
+        return True
+    list_ids = parse_qs(parsed.query).get("list", [])
+    return bool(list_ids and not list_ids[0].startswith("RD"))
+
 
 def _estimate_bytes(fmt: dict | None, duration: float) -> int:
     if not fmt:
@@ -101,14 +109,74 @@ def _format_duration(seconds: float) -> str:
     return f"{hrs}:{mins:02d}:{secs:02d}" if hrs else f"{mins}:{secs:02d}"
 
 
+def _resolve_entry_url(entry: dict, extractor_key: str) -> str:
+    raw = entry.get("webpage_url") or entry.get("url") or ""
+    if raw.startswith(("http://", "https://")):
+        return raw
+    if raw and "youtube" in extractor_key.lower():
+        return f"https://www.youtube.com/watch?v={raw}"
+    return ""
+
+
 def analyze_url(url: str, browser: str | None = None) -> dict:
-    opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 15}
+    want_playlist = _is_playlist_url(url)
+    opts: dict = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": not want_playlist,
+        "extract_flat": "in_playlist" if want_playlist else False,
+        "playlistend": 200,
+        "source_address": "0.0.0.0",
+        "socket_timeout": 30,
+    }
     if browser and browser.lower() in ALLOWED_BROWSERS:
         opts["cookiesfrombrowser"] = (browser.lower(),)
 
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.sanitize_info(ydl.extract_info(url, download=False))
 
+    # Playlist response (fast flat listing)
+    if info.get("_type") == "playlist" and info.get("entries"):
+        extractor_key = info.get("extractor_key", "Playlist")
+        entries = []
+        for idx, item in enumerate(info["entries"], start=1):
+            if not item:
+                continue
+            title = item.get("title") or f"Item {idx}"
+            entry_url = _resolve_entry_url(item, extractor_key)
+            if not entry_url or title in ("[Deleted video]", "[Private video]"):
+                continue
+            entries.append({
+                "index": idx,
+                "title": title,
+                "url": entry_url,
+                "duration": _format_duration(float(item.get("duration") or 0)),
+                "uploader": item.get("uploader") or item.get("channel") or "",
+            })
+
+        thumb = info.get("thumbnail")
+        if not thumb and info.get("thumbnails"):
+            thumb = info["thumbnails"][-1].get("url")
+        if not thumb and info["entries"]:
+            first = next((e for e in info["entries"] if e), {})
+            thumbs = first.get("thumbnails") or []
+            thumb = first.get("thumbnail") or (thumbs[-1].get("url") if thumbs else None)
+
+        return {
+            "is_playlist": True,
+            "title": info.get("title", "Playlist"),
+            "uploader": info.get("uploader") or info.get("channel") or f"{len(entries)} items",
+            "duration": f"{len(entries)} videos",
+            "thumbnail": thumb,
+            "platform": extractor_key,
+            "entries": entries,
+            "videos": [],
+            "audios": [],
+            "subtitles": [],
+            "preview": None,
+        }
+
+    # Single media response
     duration = float(info.get("duration") or 0)
     formats = info.get("formats") or []
 
@@ -120,7 +188,7 @@ def analyze_url(url: str, browser: str | None = None) -> dict:
     best_audio = audio_streams[0] if audio_streams else None
     best_audio_bytes = _estimate_bytes(best_audio, duration)
 
-    # Deduplicate video resolutions by (height, fps_bucket)
+    # Deduplicate video resolutions, preferring H.264 (avc1) for universal browser playback
     video_map: dict[tuple[int, int], dict] = {}
     for f in formats:
         vcodec, height = f.get("vcodec"), f.get("height")
@@ -131,7 +199,10 @@ def analyze_url(url: str, browser: str | None = None) -> dict:
         has_audio = f.get("acodec") not in (None, "none")
         v_est = _estimate_bytes(f, duration)
         est = (v_est + (0 if has_audio else best_audio_bytes)) if v_est else 0
-        score = (2 if f.get("ext") == "mp4" else 1, f.get("tbr") or f.get("vbr") or 0)
+        score = (
+            3 if vcodec.startswith("avc1") else (2 if f.get("ext") == "mp4" else 1),
+            f.get("tbr") or f.get("vbr") or 0,
+        )
         key = (int(height), fps_bucket)
 
         if key not in video_map or score > video_map[key]["_score"]:
@@ -158,6 +229,7 @@ def analyze_url(url: str, browser: str | None = None) -> dict:
         videos.append({
             "format_id": fb["format_id"],
             "label": fb.get("format_note") or "Best Quality",
+            "height": 0,
             "ext": fb.get("ext", "mp4"),
             "codec": "AUTO",
             "has_audio": True,
@@ -165,7 +237,6 @@ def analyze_url(url: str, browser: str | None = None) -> dict:
             "note": "Original",
         })
 
-    # Audio presets
     audios = []
     if best_audio:
         ext = best_audio.get("ext", "m4a")
@@ -187,7 +258,6 @@ def analyze_url(url: str, browser: str | None = None) -> dict:
             "size_text": f"~{format_bytes(est)}" if est else "Unknown",
         })
 
-    # Subtitles (manual first, then auto-generated)
     subtitles, seen = [], set()
     for is_auto, key in ((False, "subtitles"), (True, "automatic_captions")):
         for lang, tracks in (info.get(key) or {}).items():
@@ -201,7 +271,6 @@ def analyze_url(url: str, browser: str | None = None) -> dict:
                 "type_label": "Auto-generated" if is_auto else "Manual",
             })
 
-    # Pre-download playable preview
     preview = None
     if info.get("extractor_key") == "Youtube" and info.get("id"):
         preview = {"kind": "embed", "url": f"https://www.youtube.com/embed/{info['id']}?autoplay=1"}
@@ -221,11 +290,13 @@ def analyze_url(url: str, browser: str | None = None) -> dict:
             preview = {"kind": "video", "url": direct["url"]}
 
     return {
+        "is_playlist": False,
         "title": info.get("title", "Untitled Media"),
         "uploader": info.get("uploader") or info.get("channel") or "",
         "duration": _format_duration(duration),
         "thumbnail": info.get("thumbnail"),
         "platform": info.get("extractor_key", "Media"),
+        "entries": [],
         "videos": videos,
         "audios": audios,
         "subtitles": subtitles,
@@ -233,18 +304,19 @@ def analyze_url(url: str, browser: str | None = None) -> dict:
     }
 
 
-# --- Parallel Download Queue Manager ---
+# --- Queue Manager (Parallel Single + Serial Playlist) ---
 
 def _build_ydl_opts(req: dict, progress_hook, postprocessor_hook) -> dict:
+    prefix = f"{int(req['playlist_index']):02d} - " if req.get("playlist_index") else ""
     opts: dict = {
         "paths": {"home": str(DOWNLOAD_DIR), "temp": str(TEMP_DIR)},
-        "outtmpl": "%(extractor_key)s - %(title).65s [%(id)s].%(ext)s",
+        "outtmpl": f"{prefix}%(extractor_key)s - %(title).65s [%(id)s].%(ext)s",
         "noplaylist": True,
         "restrictfilenames": True,
         "quiet": True,
         "no_warnings": True,
-        "source_address": "0.0.0.0",        # Force IPv4 to avoid broken IPv6 DNS
-        "concurrent_fragment_downloads": 3, # Prevent socket saturation on VPN/Wi-Fi
+        "source_address": "0.0.0.0",
+        "concurrent_fragment_downloads": 3,
         "socket_timeout": 30,
         "retries": 10,
         "fragment_retries": 10,
@@ -268,8 +340,9 @@ def _build_ydl_opts(req: dict, progress_hook, postprocessor_hook) -> dict:
             "postprocessors": [{"key": "FFmpegSubtitlesConvertor", "format": sub_ext}],
         })
     elif mode == "audio":
-        if req.get("audio_bitrate") == "0" and req.get("format_id"):
-            opts["format"] = f"{req['format_id']}/bestaudio/best"
+        if req.get("audio_bitrate") == "0":
+            fmt_id = req.get("format_id")
+            opts["format"] = f"{fmt_id}/bestaudio/best" if fmt_id else "bestaudio/best"
         else:
             opts["format"] = "bestaudio/best"
             opts["postprocessors"] = [{
@@ -279,7 +352,20 @@ def _build_ydl_opts(req: dict, progress_hook, postprocessor_hook) -> dict:
             }]
     else:
         fmt_id = req.get("format_id")
-        fallback = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
+        max_h = int(req.get("max_height") or 0)
+        if max_h > 0:
+            fallback = (
+                f"bestvideo[height<={max_h}][vcodec^=avc1]+bestaudio[ext=m4a]/"
+                f"bestvideo[height<={max_h}][ext=mp4]+bestaudio[ext=m4a]/"
+                f"bestvideo[height<={max_h}]+bestaudio/best[height<={max_h}]/best"
+            )
+        else:
+            fallback = (
+                "bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/"
+                "bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
+                "bestvideo+bestaudio/best"
+            )
+
         if fmt_id:
             opts["format"] = (
                 f"{fmt_id}/{fallback}" if req.get("has_audio", True)
@@ -304,7 +390,11 @@ class DownloadManager:
         return {k: v for k, v in task.items() if k not in ("request", "temp_files")}
 
     def public_tasks(self) -> list[dict]:
-        return [self._public_view(t) for t in reversed(self.tasks.values())]
+        items = list(self.tasks.values())
+        active = [t for t in items if t["status"] in ("downloading", "processing", "starting")]
+        queued = [t for t in items if t["status"] == "queued"]
+        done = [t for t in reversed(items) if t["status"] not in ("downloading", "processing", "starting", "queued")]
+        return [self._public_view(t) for t in (*active, *queued, *done)]
 
     def total_download_bps(self) -> float:
         return sum(
@@ -327,12 +417,13 @@ class DownloadManager:
         await self._on_change()
         return self.max_parallel
 
-    async def enqueue(self, req: dict, client_ip: str) -> dict:
+    def _create_task(self, req: dict, client_ip: str, serial_group: str | None = None) -> dict:
         tid = uuid.uuid4().hex[:10]
-        self.tasks[tid] = {
+        task = {
             "id": tid,
             "label": req.get("label") or req["url"],
             "client_ip": client_ip,
+            "serial_group": serial_group,
             "status": "queued",
             "stage": "Queued",
             "percent": 0.0,
@@ -344,9 +435,21 @@ class DownloadManager:
             "request": req,
             "temp_files": set(),
         }
+        self.tasks[tid] = task
+        return task
+
+    async def enqueue(self, req: dict, client_ip: str) -> dict:
+        task = self._create_task(req, client_ip)
         self._dispatch()
         await self._on_change()
-        return self._public_view(self.tasks[tid])
+        return self._public_view(task)
+
+    async def enqueue_batch(self, items: list[dict], client_ip: str, serial: bool = True) -> list[dict]:
+        group_id = f"pl_{uuid.uuid4().hex[:8]}" if serial else None
+        created = [self._create_task(req, client_ip, serial_group=group_id) for req in items]
+        self._dispatch()
+        await self._on_change()
+        return [self._public_view(t) for t in created]
 
     async def cancel(self, task_id: str) -> bool:
         task = self.tasks.get(task_id)
@@ -359,6 +462,20 @@ class DownloadManager:
             task["stage"] = "Cancelling..."
         await self._on_change()
         return True
+
+    async def cancel_all(self) -> int:
+        count = 0
+        for task in self.tasks.values():
+            if task["status"] in ("queued", "starting", "downloading", "processing"):
+                task["cancelled"] = True
+                count += 1
+                if task["status"] == "queued":
+                    task.update({"status": "cancelled", "stage": "Cancelled", "speed_bps": 0.0})
+                else:
+                    task["stage"] = "Cancelling..."
+        if count:
+            await self._on_change()
+        return count
 
     async def retry(self, task_id: str) -> bool:
         task = self.tasks.get(task_id)
@@ -387,11 +504,26 @@ class DownloadManager:
         return True
 
     def _dispatch(self) -> None:
+        active_groups = {
+            self.tasks[tid].get("serial_group")
+            for tid in self.active_ids
+            if self.tasks[tid].get("serial_group")
+        }
         while len(self.active_ids) < self.max_parallel:
-            next_id = next((tid for tid, t in self.tasks.items() if t["status"] == "queued"), None)
+            next_id = next(
+                (
+                    tid for tid, t in self.tasks.items()
+                    if t["status"] == "queued"
+                    and (not t.get("serial_group") or t["serial_group"] not in active_groups)
+                ),
+                None,
+            )
             if not next_id:
                 break
             self.active_ids.add(next_id)
+            grp = self.tasks[next_id].get("serial_group")
+            if grp:
+                active_groups.add(grp)
             self.tasks[next_id].update({"status": "starting", "stage": "Starting..."})
             asyncio.create_task(self._run_worker(next_id))
 

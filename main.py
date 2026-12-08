@@ -61,10 +61,25 @@ class DownloadBody(BaseModel):
     mode: str = "video"
     format_id: str | None = None
     has_audio: bool = True
+    max_height: int | None = None
     audio_bitrate: str = "192"
     sub_lang: str | None = None
     sub_auto: bool = False
     sub_format: str = "srt"
+    browser: str | None = None
+
+
+class PlaylistEntryBody(BaseModel):
+    url: HttpUrl
+    title: str
+    index: int
+
+
+class PlaylistDownloadBody(BaseModel):
+    entries: list[PlaylistEntryBody]
+    mode: str = "video"
+    max_height: int | None = None
+    audio_bitrate: str = "192"
     browser: str | None = None
 
 
@@ -115,6 +130,32 @@ async def api_enqueue(body: DownloadBody, request: Request):
     payload = body.model_dump()
     payload["url"] = str(body.url)
     return await manager.enqueue(payload, client_ip=ip)
+
+
+@app.post("/api/downloads/playlist")
+async def api_enqueue_playlist(body: PlaylistDownloadBody, request: Request):
+    if not body.entries:
+        raise HTTPException(status_code=400, detail="Select at least one playlist item")
+    ip = normalize_ip(request.client.host if request.client else "unknown")
+    items = [
+        {
+            "url": str(e.url),
+            "label": f"{e.index:02d} • {e.title}",
+            "playlist_index": e.index,
+            "mode": body.mode,
+            "max_height": body.max_height,
+            "audio_bitrate": body.audio_bitrate,
+            "browser": body.browser,
+        }
+        for e in body.entries
+    ]
+    return await manager.enqueue_batch(items, client_ip=ip, serial=True)
+
+
+@app.post("/api/downloads/cancel-all")
+async def api_cancel_all():
+    cancelled = await manager.cancel_all()
+    return {"cancelled": cancelled}
 
 
 @app.post("/api/downloads/{task_id}/cancel")
